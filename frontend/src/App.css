@@ -86,6 +86,11 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .system-status.offline { color: #e9a29a; }
 .system-status.offline > span { background: #e27e70; }
 .new-document, .process-button { padding: 10px 14px; border: 1px solid rgba(113, 163, 188, .25); border-radius: 8px; color: #1a2b33; background: linear-gradient(120deg, #a2c7da, #5d91aa); font-size: 10px; font-weight: 700; transition: .2s; white-space: nowrap; }
+.theme-toggle { padding: 10px 12px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgba(122, 146, 158, .2); border-radius: 8px; color: #b6c4ca; background: #222c31; font-size: 10px; font-weight: 600; white-space: nowrap; }
+.theme-toggle:hover { border-color: rgba(113, 162, 187, .5); color: #e4ebef; }
+.theme-toggle > span { font-size: 14px; line-height: 1; }
+.auth-screen { position: relative; }
+.auth-theme-toggle { position: absolute; top: 20px; right: 20px; }
 .new-document:hover, .process-button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 0 20px rgba(98, 154, 181, .2); }
 .mobile-menu-wrap { display: none; }
 .mobile-navigation { display: none; }
@@ -286,6 +291,7 @@ body.is-resizing { cursor: col-resize; user-select: none; }
   .topbar h1 { font-size: 14px; }
   .topbar-actions { gap: 5px; }
   .new-document { padding: 8px; font-size: 8px; }
+  .theme-toggle { padding: 8px; font-size: 8px; }
   .overview-banner h2 { font-size: 21px; }
   .overview-banner p { font-size: 9px; }
   .stats-grid { grid-template-columns: 1fr; }
@@ -403,6 +409,249 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .auth-card > button { padding: 11px; border: 0; border-radius: 8px; color: #17252c; background: linear-gradient(120deg,#a2c7da,#5d91aa); font-weight: 700; }
 .auth-card small { color: #8b999f; text-align: center; }
 .auth-toggle { padding: 0; border: 0; color: #92bfd1; background: transparent; }
+
+.app-shell.light-theme {
+  --light-text: #26373e;
+  --light-muted: #4b5c63;
+  --light-border: #c6d3d8;
+  color: var(--light-text);
+  color-scheme: light;
+  background: radial-gradient(ellipse at 75% 0%, rgba(59, 120, 150, 0.08), transparent 40%), #f1f5f6;
+}
+.app-shell.light-theme .sidebar,
+.app-shell.light-theme .workspace-selector,
+.app-shell.light-theme .sidebar-document,
+.app-shell.light-theme .panel,
+.app-shell.light-theme .stat-card,
+.app-shell.light-theme .process-card,
+.app-shell.light-theme .metadata-item,
+.app-shell.light-theme .help-grid article,
+.app-shell.light-theme .help-note {
+  background: #fff;
+}
+.app-shell.light-theme .topbar,
+.app-shell.light-theme .mobile-navigation {
+  background: rgba(255, 255, 255, .96);
+}
+.app-shell.light-theme .upload-zone,
+.app-shell.light-theme .chat-messages,
+.app-shell.light-theme .chat-input-area,
+.app-shell.light-theme .dashboard-actions > button,
+.app-shell.light-theme .suggestion,
+.app-shell.light-theme .figures figure,
+.app-shell.light-theme .queued-file,
+.app-shell.light-theme .mobile-menu-button {
+  background: #f7fafb;
+}
+.app-shell.light-theme .workspace-icon,
+.app-shell.light-theme .stat-icon,
+.app-shell.light-theme .process-icon,
+.app-shell.light-theme .chat-orb,
+.app-shell.light-theme .ai-avatar,
+.app-shell.light-theme .recent-file-icon,
+.app-shell.light-theme .source-item > span,
+.app-shell.light-theme .sent-question {
+  background: #e3ecef;
+}
+.app-shell.light-theme .topbar,
+.app-shell.light-theme .sidebar,
+.app-shell.light-theme .workspace-selector,
+.app-shell.light-theme .sidebar-document,
+.app-shell.light-theme .panel,
+.app-shell.light-theme .stat-card,
+.app-shell.light-theme .process-card,
+.app-shell.light-theme .metadata-item,
+.app-shell.light-theme .upload-zone,
+.app-shell.light-theme .chat-messages,
+.app-shell.light-theme .chat-input-area,
+.app-shell.light-theme .help-grid article,
+.app-shell.light-theme .help-note,
+.app-shell.light-theme .figures figure,
+.app-shell.light-theme .mobile-navigation {
+  border-color: var(--light-border);
+}
+.app-shell.light-theme .brand-copy strong,
+.app-shell.light-theme .workspace-selector strong,
+.app-shell.light-theme .user-details strong,
+.app-shell.light-theme .topbar h1,
+.app-shell.light-theme .dashboard-heading h2,
+.app-shell.light-theme .panel-header h2,
+.app-shell.light-theme .section-title h3,
+.app-shell.light-theme .stat-card strong,
+.app-shell.light-theme .metadata-item strong,
+.app-shell.light-theme .process-card > strong,
+.app-shell.light-theme .chat-welcome h3,
+.app-shell.light-theme .help-title h2,
+.app-shell.light-theme .help-grid h3,
+.app-shell.light-theme .recent-document strong,
+.app-shell.light-theme .library-select strong,
+.app-shell.light-theme .queued-file strong {
+  color: #26373e;
+}
+.app-shell.light-theme .workspace-label,
+.app-shell.light-theme .sidebar-heading,
+.app-shell.light-theme .workspace-selector small,
+.app-shell.light-theme .user-details small,
+.app-shell.light-theme .sidebar-document p,
+.app-shell.light-theme .breadcrumb,
+.app-shell.light-theme .dashboard-heading p,
+.app-shell.light-theme .stat-label,
+.app-shell.light-theme .stat-card small,
+.app-shell.light-theme .upload-prompt p,
+.app-shell.light-theme .metadata-item > span,
+.app-shell.light-theme .pipeline-count,
+.app-shell.light-theme .process-label,
+.app-shell.light-theme .process-card > strong small,
+.app-shell.light-theme .vector-chart small,
+.app-shell.light-theme .entity-chart small,
+.app-shell.light-theme .upload-actions > span,
+.app-shell.light-theme .recent-document small,
+.app-shell.light-theme .library-select small,
+.app-shell.light-theme .queued-file small,
+.app-shell.light-theme .empty-library,
+.app-shell.light-theme .chat-welcome p,
+.app-shell.light-theme .figures figcaption,
+.app-shell.light-theme .source-item small,
+.app-shell.light-theme .chat-input-footer > span,
+.app-shell.light-theme .help-title p,
+.app-shell.light-theme .help-grid p,
+.app-shell.light-theme .help-note,
+.app-shell.light-theme .app-footer {
+  color: var(--light-muted);
+}
+.app-shell.light-theme .nav-item { color: #53656d; }
+.app-shell.light-theme .nav-item:hover,
+.app-shell.light-theme .nav-item.active { color: #285d77; background: #e3edf1; }
+.app-shell.light-theme .sidebar-status,
+.app-shell.light-theme .metadata-status,
+.app-shell.light-theme .pipeline-footer span,
+.app-shell.light-theme .vector-chart b,
+.app-shell.light-theme .entity-chart b,
+.app-shell.light-theme .figures h3,
+.app-shell.light-theme .sources h3,
+.app-shell.light-theme .dashboard-actions > button {
+  color: #52666e;
+}
+.app-shell.light-theme .dashboard-actions > button { border-color: #d8e2e6; }
+.app-shell.light-theme .dashboard-actions > button:hover { background: #edf4f6; }
+.app-shell.light-theme .dashboard-actions small { color: #4b5c63; }
+.app-shell.light-theme .panel-header h2,
+.app-shell.light-theme .section-title h3,
+.app-shell.light-theme .answer-text,
+.app-shell.light-theme .sent-question,
+.app-shell.light-theme .source-item strong,
+.app-shell.light-theme .suggestion,
+.app-shell.light-theme .chat-input-area textarea {
+  color: #30434b;
+}
+.app-shell.light-theme .chat-input-area textarea::placeholder { color: #52646b; }
+.app-shell.light-theme .suggestion { border-color: #d8e2e6; }
+.app-shell.light-theme .suggestion:hover:not(:disabled) { background: #edf4f6; }
+.app-shell.light-theme .upload-symbol,
+.app-shell.light-theme .upload-button,
+.app-shell.light-theme .metadata-status,
+.app-shell.light-theme .system-status { color: #52666e; }
+.app-shell.light-theme .upload-button,
+.app-shell.light-theme .theme-toggle {
+  background: #fff;
+  border-color: var(--light-border);
+  color: #30434b;
+}
+.app-shell.light-theme .theme-toggle:hover { color: #203841; }
+.app-shell.light-theme .chat-notice { color: #785c22; background: #fff8e7; border-color: #ead9a6; }
+.app-shell.light-theme .chat-notice,
+.app-shell.light-theme .document-badge,
+.app-shell.light-theme .process-state { color: #785c22; }
+.app-shell.light-theme .document-badge.ready,
+.app-shell.light-theme .process-state.complete { color: #285d77; }
+.app-shell.light-theme .process-state.unavailable { color: #68777c; }
+.app-shell.light-theme .mini-chart { border-color: #d5e0e4; }
+.app-shell.light-theme .mini-chart i { background: #d1dce0; }
+.app-shell.light-theme .vector-chart > span,
+.app-shell.light-theme .entity-chart > span { border-color: #c9d6db; }
+.app-shell.light-theme .pipeline-footer,
+.app-shell.light-theme .sources { border-color: var(--light-border); }
+.app-shell.light-theme .app-footer { color: #4b5c63; }
+.auth-screen.light-theme { color-scheme: light; color: #26373e; background: radial-gradient(ellipse at top, #fff, #e8eff2 70%); }
+.auth-screen.light-theme .auth-card { border-color: #d4e0e4; background: #fff; }
+.auth-screen.light-theme .auth-card h1 { color: #26373e; }
+.auth-screen.light-theme .auth-card p,
+.auth-screen.light-theme .auth-card label,
+.auth-screen.light-theme .auth-card small { color: #60727a; }
+.auth-screen.light-theme .auth-card input { color: #26373e; border-color: #d4e0e4; background: #f7fafb; }
+.auth-screen.light-theme .theme-toggle { color: #30434b; border-color: #c6d3d8; background: #fff; }
+
+.app-shell.light-theme .new-document,
+.app-shell.light-theme .process-button,
+.app-shell.light-theme .chat-input-footer button,
+.auth-screen.light-theme .auth-card > button {
+  border-color: #214d63;
+  color: #fff;
+  background: linear-gradient(120deg, #397894, #245872);
+}
+.app-shell.light-theme .new-document:hover,
+.app-shell.light-theme .process-button:hover:not(:disabled),
+.app-shell.light-theme .chat-input-footer button:hover,
+.auth-screen.light-theme .auth-card > button:hover {
+  border-color: #183f53;
+  background: linear-gradient(120deg, #306b85, #1d4c65);
+}
+.app-shell.light-theme .theme-toggle,
+.auth-screen.light-theme .theme-toggle {
+  border-color: #294957;
+  color: #fff;
+  background: #365766;
+}
+.app-shell.light-theme .theme-toggle:hover,
+.auth-screen.light-theme .theme-toggle:hover {
+  border-color: #1d3d4b;
+  color: #fff;
+  background: #294957;
+}
+.app-shell.light-theme .upload-button {
+  border-color: #355665;
+  color: #fff;
+  background: #3d6475;
+}
+.app-shell.light-theme .upload-button:hover { background: #2f5363; }
+.app-shell.light-theme .dashboard-actions > button,
+.app-shell.light-theme .suggestion {
+  border-color: #a6b8bf;
+  color: #293d45;
+  background: #e6eef1;
+}
+.app-shell.light-theme .dashboard-actions > button:hover,
+.app-shell.light-theme .suggestion:hover:not(:disabled) {
+  border-color: #839da7;
+  background: #d9e6ea;
+}
+.app-shell.light-theme .delete-document,
+.app-shell.light-theme .delete-selected-document {
+  border-color: #bd655c;
+  color: #87332d;
+  background: #fff0ee;
+}
+.app-shell.light-theme .delete-document:hover:not(:disabled),
+.app-shell.light-theme .delete-selected-document:hover:not(:disabled) {
+  border-color: #a9473e;
+  color: #71251f;
+  background: #f9deda;
+}
+.app-shell.light-theme .mobile-navigation button { color: #40545c; }
+.app-shell.light-theme .mobile-navigation button.active { color: #214f66; background: #e3edf1; }
+.app-shell.light-theme .mobile-navigation .mobile-logout { color: #87332d; }
+.app-shell.light-theme .panel-eyebrow,
+.app-shell.light-theme .welcome-label,
+.app-shell.light-theme .answer-heading,
+.app-shell.light-theme .text-button,
+.app-shell.light-theme .auth-toggle { color: #285d77; }
+.app-shell.light-theme .recent-file-icon,
+.app-shell.light-theme .workspace-icon,
+.app-shell.light-theme .stat-icon,
+.app-shell.light-theme .process-icon,
+.app-shell.light-theme .ai-avatar,
+.app-shell.light-theme .chat-orb,
+.app-shell.light-theme .source-item > span { color: #285d77; }
 .auth-error { color: #ffd3ca; font-size: 11px; }
 .history-list { flex: 0 0 auto; padding: 8px; border: 1px solid rgba(122,146,158,.16); border-radius: 8px; color: #aebbc0; font-size: 10px; }
 .history-list summary { cursor: pointer; }

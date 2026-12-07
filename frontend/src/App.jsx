@@ -49,8 +49,27 @@ async function apiRequest(path, options = {}) {
   return data;
 }
 
+function ThemeToggle({ theme, onToggle, className = "" }) {
+  const targetTheme = theme === "light" ? "dark" : "light";
+  return (
+    <button
+      className={`theme-toggle ${className}`.trim()}
+      type="button"
+      aria-label={`Switch to ${targetTheme} mode`}
+      aria-pressed={theme === "light"}
+      onClick={onToggle}
+    >
+      <span aria-hidden="true">{theme === "light" ? "☾" : "☼"}</span>
+      {targetTheme === "light" ? "Light" : "Dark"}
+    </button>
+  );
+}
+
 function App() {
   const [token, setToken] = useState(() => localStorage.getItem("knowledgehub_token"));
+  const [theme, setTheme] = useState(() => (
+    localStorage.getItem("knowledgehub_theme") === "light" ? "light" : "dark"
+  ));
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("knowledgehub_user") || "null");
@@ -90,6 +109,11 @@ function App() {
   const profileInitial = profileName !== "Your profile"
     ? profileName.charAt(0).toUpperCase()
     : profileEmail.charAt(0).toUpperCase() || "K";
+  const toggleTheme = () => {
+    const nextTheme = theme === "light" ? "dark" : "light";
+    localStorage.setItem("knowledgehub_theme", nextTheme);
+    setTheme(nextTheme);
+  };
 
   useEffect(() => {
     const logout = () => {
@@ -341,7 +365,8 @@ function App() {
   const pageChart = selectedDocument?.page_chart || [];
 
   if (!token) return (
-    <main className="auth-screen">
+    <main className={`auth-screen ${theme === "light" ? "light-theme" : ""}`}>
+      <ThemeToggle theme={theme} onToggle={toggleTheme} className="auth-theme-toggle" />
       <form className="auth-card" onSubmit={handleAuth}>
         <div className="brand-icon">K</div><h1>Knowledge<span>Hub</span></h1>
         <p>Your private document workspace</p>
@@ -357,7 +382,7 @@ function App() {
 
   return (
     <div
-      className={`app-shell ${activeSection === "help" ? "help-focus" : ""}`}
+      className={`app-shell ${theme === "light" ? "light-theme" : ""} ${activeSection === "help" ? "help-focus" : ""}`}
       style={{ "--sidebar-width": `${sidebarWidth}px`, "--document-width": `${documentWidth}px` }}
     >
       <aside className="sidebar">
@@ -411,6 +436,7 @@ function App() {
           </div>
           <div className="topbar-actions">
             <div className={`system-status ${apiStatus}`}><span />{apiStatus === "online" ? "API CONNECTED" : apiStatus === "checking" ? "CONNECTING…" : "API OFFLINE"}</div>
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
             <button className="new-document" onClick={() => changeSection("documents")}>＋ Add documents</button>
           </div>
         </header>
