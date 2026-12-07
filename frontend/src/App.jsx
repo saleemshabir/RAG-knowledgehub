@@ -10,9 +10,36 @@ const SECTIONS = [
 ];
 const ACCEPTED_FILES = ".pdf,.txt,.md,.csv,.json";
 
+function SecureImage({ src, alt }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let objectUrl;
+    const token = localStorage.getItem("knowledgehub_token");
+    fetch(`${API_URL}${src}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((response) => {
+        if (response.status === 401) {
+          localStorage.removeItem("knowledgehub_token");
+          window.dispatchEvent(new Event("knowledgehub-logout"));
+        }
+        return response.ok ? response.blob() : Promise.reject(new Error("Could not load document image."));
+      })
+      .then((blob) => { objectUrl = URL.createObjectURL(blob); setUrl(objectUrl); })
+      .catch(() => setUrl(""));
+    return () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [src]);
+  return url ? <img src={url} alt={alt} /> : null;
+}
+
 async function apiRequest(path, options = {}) {
-  const response = await fetch(`${API_URL}${path}`, options);
+  const token = localStorage.getItem("knowledgehub_token");
+  const headers = new Headers(options.headers || {});
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(`${API_URL}${path}`, { ...options, headers });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    localStorage.removeItem("knowledgehub_token");
+    window.dispatchEvent(new Event("knowledgehub-logout"));
+  }
   if (!response.ok) {
     const detail = Array.isArray(data.detail)
       ? data.detail.map((issue) => issue.msg).join(" ")
@@ -23,6 +50,20 @@ async function apiRequest(path, options = {}) {
 }
 
 function App() {
+  const [token, setToken] = useState(() => localStorage.getItem("knowledgehub_token"));
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("knowledgehub_user") || "null");
+    } catch {
+      return null;
+    }
+  });
+  const [authMode, setAuthMode] = useState("login");
+  const [authName, setAuthName] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [chatHistory, setChatHistory] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [selectedDocumentId, setSelectedDocumentId] = useState("");
   const [queuedFiles, setQueuedFiles] = useState([]);
@@ -42,13 +83,62 @@ function App() {
   const [documentWidth, setDocumentWidth] = useState(600);
   const splitDrag = useRef(null);
   const selectedDocument = documents.find((item) => item.id === selectedDocumentId) || documents[0] || null;
+  const profileName = typeof currentUser?.name === "string" && currentUser.name.trim()
+    ? currentUser.name.trim().split(/\s+/)[0]
+    : "Your profile";
+  const profileEmail = typeof currentUser?.email === "string" ? currentUser.email : "Private workspace";
+  const profileInitial = profileName !== "Your profile"
+    ? profileName.charAt(0).toUpperCase()
+    : profileEmail.charAt(0).toUpperCase() || "K";
 
   useEffect(() => {
+    const logout = () => {
+      localStorage.removeItem("knowledgehub_token");
+      localStorage.removeItem("knowledgehub_user");
+      setToken(null);
+      setCurrentUser(null);
+      setDocuments([]);
+      setChatHistory([]);
+      setSelectedDocumentId("");
+      setQueuedFiles([]);
+      setAnswer("");
+      setSources([]);
+      setFigures([]);
+      setSentQuestion("");
+      setQuestion("");
+      setError("");
+      setActiveSection("overview");
+    };
+    window.addEventListener("knowledgehub-logout", logout);
+    return () => window.removeEventListener("knowledgehub-logout", logout);
+  }, []);
+
+  const handleAuth = async (event) => {
+    event.preventDefault();
+    setAuthError("");
+    try {
+      const result = await apiRequest(`/auth/${authMode === "register" ? "register" : "login"}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...(authMode === "register" ? { name: authName } : {}), email: authEmail, password: authPassword }),
+      });
+      localStorage.setItem("knowledgehub_token", result.access_token);
+      localStorage.setItem("knowledgehub_user", JSON.stringify(result.user));
+      setCurrentUser(result.user);
+      setDocumentsLoading(true);
+      setToken(result.access_token);
+      setAuthPassword("");
+      setError("");
+    } catch (error) { setAuthError(error.message); }
+  };
+
+  useEffect(() => {
+    if (!token) return undefined;
     let active = true;
-    Promise.all([apiRequest("/health"), apiRequest("/documents")])
-      .then(([, result]) => {
+    Promise.all([apiRequest("/health"), apiRequest("/documents"), apiRequest("/history")])
+      .then(([, result, history]) => {
         if (!active) return;
         setDocuments(result.documents || []);
+        setChatHistory(history.history || []);
         setSelectedDocumentId(result.documents?.[0]?.id || "");
         setApiStatus("online");
       })
@@ -62,7 +152,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     const handlePointerMove = (event) => {
@@ -196,10 +286,11 @@ function App() {
     try {
       const response = await fetch(`${API_URL}/ask/stream`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ question: sentQuestion }),
       });
       if (!response.ok) {
+        if (response.status === 401) { localStorage.removeItem("knowledgehub_token"); window.dispatchEvent(new Event("knowledgehub-logout")); }
         const data = await response.json().catch(() => ({}));
         throw new Error(data.detail || "Could not get an answer.");
       }
@@ -236,6 +327,8 @@ function App() {
       }
       consumeEvent(buffer);
       if (!completed) throw new Error("The answer stream ended unexpectedly.");
+      const historyResult = await apiRequest("/history");
+      setChatHistory(historyResult.history || []);
     } catch (askError) {
       setError(askError.message || "Could not get an answer.");
     } finally {
@@ -246,6 +339,21 @@ function App() {
   const fileSize = (bytes) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   const pageCount = selectedDocument?.page_count;
   const pageChart = selectedDocument?.page_chart || [];
+
+  if (!token) return (
+    <main className="auth-screen">
+      <form className="auth-card" onSubmit={handleAuth}>
+        <div className="brand-icon">K</div><h1>Knowledge<span>Hub</span></h1>
+        <p>Your private document workspace</p>
+        {authMode === "register" && <label>Your name<input autoComplete="name" value={authName} onChange={(e) => setAuthName(e.target.value)} required /></label>}
+        <label>Email<input type="email" autoComplete="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} required /></label>
+        <label>Password<input type="password" autoComplete={authMode === "login" ? "current-password" : "new-password"} minLength="8" value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} required /></label>
+        {authError && <div className="auth-error">{authError}</div>}
+        <button type="submit">{authMode === "login" ? "Log in" : "Create account"}</button>
+        <small>{authMode === "login" ? "New here?" : "Already registered?"} <button type="button" className="auth-toggle" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setAuthError(""); }}>{authMode === "login" ? "Register" : "Log in"}</button></small>
+      </form>
+    </main>
+  );
 
   return (
     <div
@@ -260,7 +368,7 @@ function App() {
         <div className="workspace-label">WORKSPACE</div>
         <div className="workspace-selector">
           <span className="workspace-icon">◈</span>
-          <span><strong>Shared workspace</strong><small>Single document library</small></span>
+          <span><strong>Private workspace</strong><small>Your document library</small></span>
           <span className="selector-chevron">⌄</span>
         </div>
         <div className="sidebar-heading">NAVIGATION</div>
@@ -274,11 +382,19 @@ function App() {
         <section className="sidebar-document">
           <div className="sidebar-heading">DOCUMENT LIBRARY</div>
           <div className="sidebar-status"><span className={`status-dot ${documents.length ? "online" : ""}`} />{documents.length} indexed document{documents.length === 1 ? "" : "s"}</div>
-          <p>{selectedDocument?.filename || "Upload files to build the shared knowledge base."}</p>
+          <p>{selectedDocument?.filename || "Upload files to build your private knowledge base."}</p>
         </section>
         <div className="sidebar-bottom">
-          <div className="user-avatar">K</div>
-          <div className="user-details"><strong>KnowledgeHub</strong><small>Shared workspace</small></div>
+          <div className="sidebar-profile">
+            <div className="user-avatar">{profileInitial}</div>
+            <div className="user-details">
+              <strong title={profileName}>{profileName}</strong>
+              <small title={profileEmail}>{profileEmail}</small>
+            </div>
+          </div>
+          <button className="sidebar-logout delete-document" type="button" onClick={() => window.dispatchEvent(new Event("knowledgehub-logout"))}>
+            <span aria-hidden="true">↪</span> Logout
+          </button>
         </div>
       </aside>
 
@@ -309,7 +425,7 @@ function App() {
               </div>
             </div>
             <section className="stats-grid" aria-label="Workspace summary">
-              <div className="stat-card"><span className="stat-icon">▤</span><span className="stat-label">DOCUMENTS</span><strong>{String(documents.length).padStart(2, "0")}</strong><small>{documentsLoading ? "Loading library…" : "Shared files indexed"}</small></div>
+              <div className="stat-card"><span className="stat-icon">▤</span><span className="stat-label">DOCUMENTS</span><strong>{String(documents.length).padStart(2, "0")}</strong><small>{documentsLoading ? "Loading library…" : "Private files indexed"}</small></div>
               <div className="stat-card"><span className="stat-icon">◈</span><span className="stat-label">KNOWLEDGE BASE</span><strong>{documents.length ? "Ready" : "Empty"}</strong><small>Semantic search index</small></div>
               <div className="stat-card"><span className="stat-icon">✧</span><span className="stat-label">AI ASSISTANT</span><strong>{asking ? "Active" : "Ready"}</strong><small>Document-grounded answers</small></div>
             </section>
@@ -353,7 +469,7 @@ function App() {
                     </div>
                   )}
                   <div className="upload-actions">
-                    <span>{queuedFiles.length ? `${queuedFiles.length} file${queuedFiles.length === 1 ? "" : "s"} selected` : "Shared document library"}</span>
+                    <span>{queuedFiles.length ? `${queuedFiles.length} file${queuedFiles.length === 1 ? "" : "s"} selected` : "Your private document library"}</span>
                     <button className="process-button" onClick={handleUpload} disabled={!queuedFiles.length || uploading}>
                       {uploading ? <><span className="button-spinner" /> Indexing…</> : `Upload & index ${queuedFiles.length ? `(${queuedFiles.length})` : ""} →`}
                     </button>
@@ -426,8 +542,9 @@ function App() {
 
             <section className={`panel chat-panel mobile-section ${activeSection === "assistant" ? "mobile-active" : ""}`} id="assistant">
               <header className="panel-header"><div><span className="panel-eyebrow">INTELLIGENT SEARCH</span><h2>AI Assistant</h2></div><div className="ai-avatar">✧</div></header>
-              {!documents.length && <div className="chat-notice">Upload and index documents to enable shared, document-based answers.</div>}
+              {!documents.length && <div className="chat-notice">Upload and index documents to enable document-based answers.</div>}
               <div className="chat-messages" aria-live="polite">
+                {chatHistory.length > 0 && <details className="history-list"><summary>Past questions ({chatHistory.length})</summary>{[...chatHistory].reverse().map((item, index) => <button key={`${item.created_at}-${index}`} onClick={() => { setSentQuestion(item.question); setAnswer(item.answer); setSources(item.sources || []); setFigures([]); }}>{item.question}</button>)}</details>}
                 {!answer && !asking ? (
                   <div className="chat-welcome">
                     <div className="chat-orb">✦</div><h3>Ask across your documents</h3>
@@ -447,7 +564,7 @@ function App() {
                     {asking && <div className="thinking answer-thinking"><span /><span /><span />Writing answer…</div>}
                     {figures.length > 0 && <div className="figures"><h3>Figures</h3>{figures.map((figure, index) => (
                       <figure key={`${figure.document_id}-${figure.page}-${index}`}>
-                        <img src={`${API_URL}${figure.url}`} alt={`Figure from ${figure.filename}, page ${figure.page}`} />
+                        <SecureImage src={figure.url} alt={`Figure from ${figure.filename}, page ${figure.page}`} />
                         <figcaption>{figure.filename} · Page {figure.page}</figcaption>
                       </figure>
                     ))}</div>}
@@ -466,18 +583,18 @@ function App() {
           </section>
 
           <section className={`panel help-section mobile-section ${activeSection === "help" ? "mobile-active" : ""}`} id="help">
-            <div className="help-title"><span className="panel-eyebrow">GETTING STARTED</span><h2>Help &amp; guidance</h2><p>How to use this shared KnowledgeHub workspace.</p></div>
+            <div className="help-title"><span className="panel-eyebrow">GETTING STARTED</span><h2>Help &amp; guidance</h2><p>How to use your private KnowledgeHub workspace.</p></div>
             <div className="help-grid">
               <article><span>01</span><h3>Upload documents</h3><p>Open Documents, choose or drop one or more PDF, TXT, Markdown, CSV, or JSON files, then select Upload &amp; index. Each file can be up to 25 MB.</p></article>
               <article><span>02</span><h3>Check processing</h3><p>Select a document to see its size, type, page count, extraction status, and vector-index status. Remove files from the library when you no longer need them.</p></article>
               <article><span>03</span><h3>Ask questions</h3><p>Open Assistant and ask a question. Answers search all documents in this workspace and show the source files used. Ollama must be running for answer generation.</p></article>
               <article><span>04</span><h3>Switch sections</h3><p>Use the sidebar on desktop or the bottom navigation on a phone to move between Dashboard, Documents, Assistant, and Help.</p></article>
             </div>
-            <div className="help-note"><strong>Shared workspace:</strong> everyone using this app sees the same document library. Avoid uploading private files.</div>
+            <div className="help-note"><strong>Private workspace:</strong> your documents, search index, and chat history are available to your account.</div>
           </section>
 
           {error && <div className="error-message" role="alert">⚠ {error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
-          <footer className="app-footer"><span>KnowledgeHub AI</span><span>Shared document library · Semantic search</span></footer>
+          <footer className="app-footer"><span>KnowledgeHub AI</span><span>Private document library · Semantic search</span></footer>
         </div>
         <nav className="mobile-navigation" aria-label="Workspace sections">
           {SECTIONS.map((section) => (
@@ -485,6 +602,9 @@ function App() {
               <span>{section.icon}</span>{section.label}
             </button>
           ))}
+          <button className="mobile-logout" onClick={() => window.dispatchEvent(new Event("knowledgehub-logout"))}>
+            <span aria-hidden="true">↪</span>Logout
+          </button>
         </nav>
       </main>
     </div>

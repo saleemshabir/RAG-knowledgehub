@@ -91,7 +91,8 @@ Knowledge-Hub/
 │
 ├── app/
 │   ├── app.py
-│   └── main.py
+│   ├── auth.py
+│   └── main_app.py
 │
 ├── data/
 │   ├── input.txt
@@ -272,34 +273,46 @@ Its OCR models are downloaded and cached locally on first use, so internet
 access is needed once to fetch them. Uploaded documents are not sent to an
 external OCR service.
 
-Start the API server from the project root:
+Create a local environment file and set a unique JWT signing secret before
+starting the backend:
 
-```bash
-uvicorn app.main_app:app --reload
+```powershell
+Copy-Item .env.example .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Once the server is running, open Swagger UI at **http://127.0.0.1:8000/docs**
+Put the generated value in `KNOWLEDGEHUB_SECRET_KEY` in `.env`. Keep the
+configured `FRONTEND_ORIGINS` set to the exact browser origin in use (by default,
+`http://localhost:5173`; `127.0.0.1` is a different origin). Start the backend
+from the project root:
 
+```powershell
+uvicorn app.app:app --reload
+```
+
+Once the API is running, open Swagger UI at **http://127.0.0.1:8000/docs**.
 Start the frontend in a second terminal:
 
-```bash
+```powershell
 cd frontend
 npm install
 npm run dev
 ```
 
-In local development, set the browser-origin configuration before starting the
-backend in PowerShell:
+Registration and login are available in the frontend and through
+`POST /auth/register` and `POST /auth/login`. Use the returned bearer token for
+document, upload, and Q&A requests. User documents and vector indexes are kept
+under `data/users/<user_id>/`; account history and ownership are filtered in
+SQLite.
 
-```powershell
-$env:FRONTEND_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
-uvicorn app.main_app:app --reload
-```
-
-The app supports multiple PDF/TXT/Markdown/CSV/JSON files in one shared document
-library. This version has no login or separate accounts: anyone with access to
-the app can see, query, and remove files in that library. Do not expose it to
-untrusted users or upload private documents to a public deployment.
+Existing files and records under the old shared `data/workspace/` are not
+automatically assigned to an account. Back up `data/workspace/` first, register
+the account that should own each document, then upload those original files
+again through that account's frontend. Keep the old directory and database
+untouched until the re-upload and Q&A results have been verified. This avoids
+silently granting one account ownership of documents whose owner is unknown.
+Legacy Q&A history is also left unassigned and is not shown to newly registered
+accounts.
 
 For a trusted hosted environment, set `FRONTEND_ORIGINS` to the exact frontend
 origin and point `KNOWLEDGEHUB_DATABASE_PATH` and `KNOWLEDGEHUB_DATA_DIR` at
@@ -309,11 +322,15 @@ and `OLLAMA_MODEL` for the deployment.
 
 | Method | Endpoint | Description |
 |:-:|---|---|
-| `GET` | `/health` | Check application status |
-| `GET` | `/documents` | List the workspace's documents |
+| `GET` | `/health` | Check application status (bearer token required) |
+| `POST` | `/auth/register` | Register an account |
+| `POST` | `/auth/login` | Log in and receive a bearer token |
+| `GET` | `/documents` | List the authenticated user's documents |
 | `POST` | `/upload` | Upload multiple supported document files |
-| `DELETE` | `/documents/{document_id}` | Remove a workspace document |
-| `POST` | `/ask` | Ask a question across the workspace's indexed documents |
+| `DELETE` | `/documents/{document_id}` | Remove an owned document |
+| `GET` | `/history` | List the authenticated user's Q&A history |
+| `POST` | `/ask` | Ask a question across the user's indexed documents |
+| `POST` | `/ask/stream` | Stream an answer from the user's indexed documents |
 
 <br>
 

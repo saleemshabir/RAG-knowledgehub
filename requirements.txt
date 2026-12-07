@@ -9,3 +9,5 @@ sentence-transformers
 scikit-learn
 numpy
 requests
+bcrypt
+PyJWT>=2.8,<3

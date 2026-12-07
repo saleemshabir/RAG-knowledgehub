@@ -30,19 +30,19 @@ import pytesseract
 
 import requests
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 
 from fastapi.middleware.cors import CORSMiddleware
 
-from fastapi.responses import StreamingResponse
-
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, StreamingResponse
 
 from PIL import Image
 
 from pydantic import BaseModel, Field
 
 from sentence_transformers import SentenceTransformer
+import bcrypt
+from app.auth import CURRENT_USER_ID, create_token, decode_token, get_current_user, user_folder
 
 
 
@@ -82,7 +82,7 @@ FRONTEND_ORIGINS = [
 
         "FRONTEND_ORIGINS",
 
-        "http://localhost:5173,http://127.0.0.1:5173",
+        "http://localhost:5173",
 
     ).split(",")
 
@@ -115,10 +115,8 @@ from make_chunks import chunk_text, clean_text
 
 
 app = FastAPI(
-
     title="Knowledge Hub API",
-
-    description="Shared document question-answering API",
+    description="Private document question-answering API",
 
     version="1.0",
 
@@ -134,7 +132,7 @@ app.add_middleware(
 
     allow_methods=["GET", "POST", "DELETE"],
 
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "Authorization"],
 
 )
 
@@ -144,7 +142,34 @@ WORKSPACE_FOLDER.mkdir(parents=True, exist_ok=True)
 
 DOCUMENTS_FOLDER.mkdir(parents=True, exist_ok=True)
 
-app.mount("/document-files", StaticFiles(directory=DOCUMENTS_FOLDER), name="document-files")
+# Document files are served through an ownership checked route below.
+
+@app.middleware("http")
+async def user_scope(request, call_next):
+    user_id = None
+    authorization = request.headers.get("authorization", "")
+    if authorization.lower().startswith("bearer "):
+        try:
+            user_id = decode_token(authorization[7:].strip())["sub"]
+        except HTTPException:
+            pass
+    token = CURRENT_USER_ID.set(user_id)
+    try:
+        return await call_next(request)
+    finally:
+        CURRENT_USER_ID.reset(token)
+
+
+def user_documents():
+    folder = user_folder() / "documents"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def user_index():
+    folder = user_folder() / "index"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 embedding_model = None
 rapid_ocr_engine = None
@@ -188,6 +213,14 @@ def initialize_database():
 
     with database() as connection:
 
+        connection.execute("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, hashed_password TEXT NOT NULL, created_at REAL NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS chat_history (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL, sources TEXT NOT NULL, created_at REAL NOT NULL)")
+        history_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(chat_history)").fetchall()
+        }
+        if "user_id" not in history_columns:
+            connection.execute("ALTER TABLE chat_history ADD COLUMN user_id TEXT")
         connection.execute(
 
             """
@@ -234,6 +267,9 @@ def initialize_database():
 
             )
 
+        if "user_id" not in columns:
+            connection.execute("ALTER TABLE documents ADD COLUMN user_id TEXT")
+
         connection.execute(
 
             "CREATE INDEX IF NOT EXISTS documents_created_idx ON documents(created_at)"
@@ -245,6 +281,60 @@ def initialize_database():
 
 
 initialize_database()
+
+
+class RegisterRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/auth/register")
+def register(request: RegisterRequest):
+    if len(request.password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=422, detail="Password must be 72 UTF-8 bytes or fewer.")
+    user_id = str(uuid.uuid4())
+    email = request.email.strip().lower()
+    try:
+        with database() as connection:
+            connection.execute("INSERT INTO users (id,name,email,hashed_password,created_at) VALUES (?,?,?,?,?)", (user_id, request.name.strip(), email, bcrypt.hashpw(request.password.encode(), bcrypt.gensalt()).decode(), time.time()))
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    return {"access_token": create_token(user_id), "token_type": "bearer", "user": {"id": user_id, "name": request.name.strip(), "email": email}}
+
+
+@app.post("/auth/login")
+def login(request: LoginRequest):
+    if len(request.password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=401, detail="Email or password is incorrect.")
+    with database() as connection:
+        user = connection.execute("SELECT * FROM users WHERE email=?", (request.email.strip().lower(),)).fetchone()
+    if not user or not bcrypt.checkpw(request.password.encode(), user["hashed_password"].encode()):
+        raise HTTPException(status_code=401, detail="Email or password is incorrect.")
+    return {"access_token": create_token(user["id"]), "token_type": "bearer", "user": {"id": user["id"], "name": user["name"], "email": user["email"]}}
+
+
+@app.get("/history")
+def get_history(current_user=Depends(get_current_user)):
+    with database() as connection:
+        rows = connection.execute("SELECT question,answer,sources,created_at FROM chat_history WHERE user_id=? ORDER BY id", (CURRENT_USER_ID.get(),)).fetchall()
+    return {"history": [{**dict(row), "sources": json.loads(row["sources"])} for row in rows]}
+
+
+@app.get("/document-files/{document_id}/{relative_path:path}")
+def document_file(document_id: str, relative_path: str, current_user=Depends(get_current_user)):
+    with database() as connection:
+        owns = connection.execute("SELECT 1 FROM documents WHERE id=? AND user_id=?", (document_id, CURRENT_USER_ID.get())).fetchone()
+    base = (user_documents() / document_id).resolve()
+    path = (base / relative_path).resolve()
+    if not owns or not path.is_relative_to(base) or not path.is_file():
+        raise HTTPException(status_code=404, detail="Document file not found.")
+    return FileResponse(path)
 
 
 
@@ -451,11 +541,11 @@ def list_document_rows():
 
                    pages_processed, page_chart, chunks_count, created_at
 
-            FROM documents ORDER BY created_at DESC
+            FROM documents WHERE user_id = ? ORDER BY created_at DESC
 
             """
 
-        ).fetchall()
+        , (CURRENT_USER_ID.get(),)).fetchall()
 
 
 
@@ -463,13 +553,13 @@ def list_document_rows():
 
 def rebuild_workspace_index():
 
-    text_files = list(DOCUMENTS_FOLDER.rglob("document.txt"))
+    text_files = list(user_documents().rglob("document.txt"))
 
     if not text_files:
 
         for filename in ("chunks.json", "embeddings.npy"):
 
-            index_file = INDEX_FOLDER / filename
+            index_file = user_index() / filename
 
             if index_file.exists():
 
@@ -479,15 +569,15 @@ def rebuild_workspace_index():
 
 
 
-    INDEX_FOLDER.mkdir(parents=True, exist_ok=True)
+    user_index().mkdir(parents=True, exist_ok=True)
 
     existing_chunks = []
 
     existing_embeddings = None
 
-    chunks_path = INDEX_FOLDER / "chunks.json"
+    chunks_path = user_index() / "chunks.json"
 
-    embeddings_path = INDEX_FOLDER / "embeddings.npy"
+    embeddings_path = user_index() / "embeddings.npy"
 
     if chunks_path.exists() and embeddings_path.exists():
 
@@ -629,7 +719,7 @@ def rebuild_workspace_index():
 
         for filename in ("chunks.json", "embeddings.npy"):
 
-            index_file = INDEX_FOLDER / filename
+            index_file = user_index() / filename
 
             if index_file.exists():
 
@@ -673,7 +763,7 @@ def rebuild_workspace_index():
 
     with tempfile.TemporaryDirectory(
 
-        prefix="index-build-", dir=WORKSPACE_FOLDER
+        prefix="index-build-", dir=user_folder()
 
     ) as build_dir:
 
@@ -691,9 +781,9 @@ def rebuild_workspace_index():
 
         np.save(embeddings_path, embeddings)
 
-        os.replace(chunks_path, INDEX_FOLDER / "chunks.json")
+        os.replace(chunks_path, user_index() / "chunks.json")
 
-        os.replace(embeddings_path, INDEX_FOLDER / "embeddings.npy")
+        os.replace(embeddings_path, user_index() / "embeddings.npy")
 
 
 
@@ -718,8 +808,7 @@ def get_embedding_model():
 
 
 @app.get("/health")
-
-def read_health():
+def read_health(current_user=Depends(get_current_user)):
 
     return {"status": "healthy"}
 
@@ -729,7 +818,7 @@ def read_health():
 
 @app.get("/documents")
 
-def list_documents():
+def list_documents(current_user=Depends(get_current_user)):
 
     return {"documents": [serialize_document(row) for row in list_document_rows()]}
 
@@ -739,7 +828,7 @@ def list_documents():
 
 @app.post("/upload")
 
-async def upload_documents(files: list[UploadFile] = File(...)):
+async def upload_documents(files: list[UploadFile] = File(...), current_user=Depends(get_current_user)):
 
     if not files:
 
@@ -769,8 +858,18 @@ async def upload_documents(files: list[UploadFile] = File(...)):
 
 
 
-            filename = Path(uploaded_file.filename).name
-
+            filename = "".join(
+                character
+                for character in Path(
+                    uploaded_file.filename.replace("\\", "/")
+                ).name
+                if character.isprintable()
+            ).strip(" .")
+            if not filename or len(filename) > 255:
+                raise HTTPException(
+                    status_code=400,
+                    detail="File names must contain 1 to 255 printable characters.",
+                )
             extension = Path(filename).suffix.lower()
 
             if extension not in SUPPORTED_EXTENSIONS:
@@ -801,7 +900,7 @@ async def upload_documents(files: list[UploadFile] = File(...)):
 
             document_id = str(uuid.uuid4())
 
-            output_folder = DOCUMENTS_FOLDER / document_id
+            output_folder = user_documents() / document_id
 
             output_folder.mkdir(parents=True, exist_ok=False)
 
@@ -933,13 +1032,13 @@ async def upload_documents(files: list[UploadFile] = File(...)):
 
                     id, filename, file_type, size_bytes, page_count,
 
-                    pages_processed, page_chart, chunks_count, created_at
+                    pages_processed, page_chart, chunks_count, created_at, user_id
 
                 ) VALUES (
 
                     :id, :filename, :file_type, :size_bytes, :page_count,
 
-                    :pages_processed, :page_chart, :chunks_count, :created_at
+                    :pages_processed, :page_chart, :chunks_count, :created_at, :user_id
 
                 )
 
@@ -947,7 +1046,7 @@ async def upload_documents(files: list[UploadFile] = File(...)):
 
                 [
 
-                    {**item, "page_chart": json.dumps(item["page_chart"])}
+                    {**item, "page_chart": json.dumps(item["page_chart"]), "user_id": CURRENT_USER_ID.get()}
 
                     for item in new_documents
 
@@ -1045,13 +1144,13 @@ async def upload_documents(files: list[UploadFile] = File(...)):
 
 @app.delete("/documents/{document_id}")
 
-def delete_document(document_id: str):
+def delete_document(document_id: str, current_user=Depends(get_current_user)):
 
     with database() as connection:
 
         row = connection.execute(
 
-            "SELECT id FROM documents WHERE id = ?", (document_id,)
+            "SELECT id FROM documents WHERE id = ? AND user_id = ?", (document_id, CURRENT_USER_ID.get())
 
         ).fetchone()
 
@@ -1061,13 +1160,13 @@ def delete_document(document_id: str):
 
 
 
-    folder = DOCUMENTS_FOLDER / document_id
+    folder = user_documents() / document_id
 
     try:
 
         with tempfile.TemporaryDirectory(
 
-            prefix="document-delete-", dir=WORKSPACE_FOLDER
+            prefix="document-delete-", dir=user_folder()
 
         ) as temp_dir:
 
@@ -1087,7 +1186,7 @@ def delete_document(document_id: str):
 
             with database() as connection:
 
-                connection.execute("DELETE FROM documents WHERE id = ?", (document_id,))
+                connection.execute("DELETE FROM documents WHERE id = ? AND user_id = ?", (document_id, CURRENT_USER_ID.get()))
 
     except Exception as error:
 
@@ -1127,7 +1226,7 @@ def retrieve_relevant_chunks(question, detailed=False):
 
         model,
 
-        data_directory=INDEX_FOLDER,
+        data_directory=user_index(),
 
         include_scores=True,
 
@@ -1282,7 +1381,7 @@ def find_requested_figures(relevant_chunks, question):
 
 
 
-        metadata_path = DOCUMENTS_FOLDER / document_id / "metadata.json"
+        metadata_path = user_documents() / document_id / "metadata.json"
 
         if not metadata_path.exists():
 
@@ -1329,6 +1428,14 @@ def stream_event(event):
     return json.dumps(event, ensure_ascii=False) + "\n"
 
 
+def save_history(question, answer, sources, user_id):
+    with database() as connection:
+        connection.execute(
+            "INSERT INTO chat_history (user_id, question, answer, sources, created_at) VALUES (?, ?, ?, ?, ?)",
+            (user_id, question, answer, json.dumps(sources), time.time()),
+        )
+
+
 
 
 
@@ -1364,7 +1471,7 @@ def raise_question_error(error):
 
 @app.post("/ask")
 
-def ask_question(request: AskRequest):
+def ask_question(request: AskRequest, current_user=Depends(get_current_user)):
 
     question = request.question.strip()
 
@@ -1379,19 +1486,14 @@ def ask_question(request: AskRequest):
         detailed = is_long_answer_request(question)
 
         relevant_chunks = retrieve_relevant_chunks(question, detailed=detailed)
-
         if not relevant_chunks:
-
+            answer = "This information is not provided in the uploaded documents."
+            save_history(question, answer, [], current_user["id"])
             return {
-
                 "question": question,
-
-                "answer": "This information is not provided in the uploaded documents.",
-
+                "answer": answer,
                 "sources": [],
-
                 "figures": [],
-
             }
 
         answer = generate_answer(
@@ -1403,6 +1505,8 @@ def ask_question(request: AskRequest):
             detailed=detailed,
 
         )
+        answer_sources = question_sources(relevant_chunks)
+        save_history(question, answer, answer_sources, current_user["id"])
 
         return {
 
@@ -1410,7 +1514,7 @@ def ask_question(request: AskRequest):
 
             "answer": answer,
 
-            "sources": question_sources(relevant_chunks),
+            "sources": answer_sources,
 
             "figures": find_requested_figures(relevant_chunks, question),
 
@@ -1426,7 +1530,7 @@ def ask_question(request: AskRequest):
 
 @app.post("/ask/stream")
 
-def ask_question_stream(request: AskRequest):
+def ask_question_stream(request: AskRequest, current_user=Depends(get_current_user)):
 
     question = request.question.strip()
 
@@ -1453,16 +1557,13 @@ def ask_question_stream(request: AskRequest):
     figures = find_requested_figures(relevant_chunks, question)
 
     if not relevant_chunks:
-
         def no_results():
-
+            answer = "This information is not provided in the uploaded documents."
+            save_history(question, answer, [], current_user["id"])
             yield stream_event(
-
                 {
-
                     "type": "complete",
-
-                    "answer": "This information is not provided in the uploaded documents.",
+                    "answer": answer,
 
                     "sources": [],
 
@@ -1483,6 +1584,7 @@ def ask_question_stream(request: AskRequest):
         response = None
 
         generation_started = time.perf_counter()
+        answer_parts = []
 
         try:
 
@@ -1497,6 +1599,7 @@ def ask_question_stream(request: AskRequest):
             )
 
             for token in iter_answer_tokens(response):
+                answer_parts.append(token)
 
                 yield stream_event({"type": "token", "content": token})
 
@@ -1507,6 +1610,7 @@ def ask_question_stream(request: AskRequest):
                 time.perf_counter() - generation_started,
 
             )
+            save_history(question, "".join(answer_parts), sources, current_user["id"])
 
             yield stream_event({
 
