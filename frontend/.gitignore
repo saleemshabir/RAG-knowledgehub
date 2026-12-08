@@ -22,19 +22,3 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-*.py[cod]
-
-# Personal and uploaded data
-/data/
-
-# Environment variables
-.env
-.env.*
-!.env.example
-
-# Temporary files
-*.log
-*.tmp
-chunks.json
-embeddings.npy
-chunks_backup.json
