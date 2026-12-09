@@ -20,3 +20,4 @@ __pycache__/
 chunks.json
 embeddings.npy
 chunks_backup.json
+.gitignore

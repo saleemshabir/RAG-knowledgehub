@@ -314,11 +314,32 @@ silently granting one account ownership of documents whose owner is unknown.
 Legacy Q&A history is also left unassigned and is not shown to newly registered
 accounts.
 
-For a trusted hosted environment, set `FRONTEND_ORIGINS` to the exact frontend
-origin and point `KNOWLEDGEHUB_DATABASE_PATH` and `KNOWLEDGEHUB_DATA_DIR` at
-persistent storage. Set `VITE_API_URL` to the deployed API URL when building the
-frontend. The API host must also be able to reach Ollama; configure `OLLAMA_URL`
-and `OLLAMA_MODEL` for the deployment.
+### Deploy the frontend on Vercel
+
+The root `vercel.json` builds and serves the Vite frontend from `frontend/`.
+Import the repository into Vercel with the repository root as the **Root
+Directory**; the install, build, and output settings are read from that file.
+Add `VITE_API_URL` in the Vercel project's environment variables, using the
+base URL of your separately hosted API (for example,
+`https://your-api.example.com`, without a trailing slash), then redeploy.
+
+The API is not included in the Vercel deployment. It uses local SQLite and
+document files, loads a sentence-transformer model, and calls Ollama; Vercel's
+static frontend deployment does not provide those backend services or
+persistent application storage. Host the API on a service that supports a
+long-running Python app and persistent storage. Configure that service with:
+
+- `KNOWLEDGEHUB_SECRET_KEY`: a unique secret (generate with
+  `python -c "import secrets; print(secrets.token_urlsafe(48))"`).
+- `FRONTEND_ORIGINS`: the exact deployed Vercel origin, including `https://`
+  and any custom domain users will visit.
+- `KNOWLEDGEHUB_DATA_DIR` and `KNOWLEDGEHUB_DATABASE_PATH`: paths on persistent
+  storage.
+- `OLLAMA_URL` and `OLLAMA_MODEL`: a reachable Ollama service and model.
+
+Start the API with `uvicorn app.app:app --host 0.0.0.0 --port $PORT` (adapt
+`$PORT` to the host's runtime syntax). Do not use Vercel's temporary filesystem
+for user documents or the SQLite database.
 
 | Method | Endpoint | Description |
 |:-:|---|---|
