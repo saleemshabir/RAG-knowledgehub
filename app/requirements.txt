@@ -8,6 +8,7 @@ python-multipart
 sentence-transformers
 scikit-learn
 numpy
-requests
+google-genai>=3.0.0,<4.0.0
+python-dotenv>=1.0,<2.0
 bcrypt
 PyJWT>=2.8,<3

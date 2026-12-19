@@ -11,7 +11,7 @@
 ![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
 ![Sentence Transformers](https://img.shields.io/badge/Sentence--Transformers-Embeddings-F58220?style=flat-square)
-![Ollama](https://img.shields.io/badge/Ollama-Local%20LLM-1F1F1F?style=flat-square)
+![Gemini](https://img.shields.io/badge/Google%20Gemini-API-4285F4?style=flat-square&logo=googlegemini&logoColor=white)
 ![NumPy](https://img.shields.io/badge/NumPy-013243?style=flat-square&logo=numpy&logoColor=white)
 ![PyPDF](https://img.shields.io/badge/PyPDF-PDF%20Processing-E34F26?style=flat-square)
 ![Status](https://img.shields.io/badge/Status-Core%20Pipeline%20Complete-2EA44F?style=flat-square)
@@ -30,7 +30,7 @@
 
 **Knowledge Hub** is a Python-based document processing and Retrieval-Augmented Generation (RAG) application. It lets you retrieve relevant information from your documents and generate context-aware answers using a Large Language Model (LLM).
 
-The project combines **document extraction**, **text chunking**, **semantic embeddings**, **similarity-based retrieval**, and **local AI-powered answer generation**.
+The project combines **document extraction**, **text chunking**, **semantic embeddings**, **similarity-based retrieval**, and **AI-powered answer generation through Google's Gemini API**.
 
 Instead of relying only on an LLM's pre-trained knowledge, Knowledge Hub first retrieves relevant information from the documents you supply, and only then generates an answer.
 
@@ -51,7 +51,7 @@ Instead of relying only on an LLM's pre-trained knowledge, Knowledge Hub first r
 | 🧩 | **Smart Chunking** | Split documents into smaller, overlapping text chunks |
 | 🔢 | **Semantic Embeddings** | Generate embeddings using Sentence Transformers |
 | 🔍 | **Semantic Retrieval** | Retrieve relevant chunks using cosine similarity |
-| 🤖 | **Local LLM Answers** | Generate context-aware answers through Ollama |
+| 🤖 | **AI Answers** | Generate context-aware answers through Google's Gemini API |
 | 📚 | **Source Attribution** | Display source document names and chunk IDs |
 | 🎯 | **Relevance Filtering** | Filter irrelevant results using a similarity threshold |
 | 🛡️ | **Safe Handling** | Handle errors and out-of-scope questions gracefully |
@@ -74,8 +74,8 @@ Instead of relying only on an LLM's pre-trained knowledge, Knowledge Hub first r
 | **Embedding Model** | `all-MiniLM-L6-v2` |
 | **Numerical Operations** | NumPy |
 | **Similarity Search** | Cosine Similarity |
-| **Large Language Model** | Qwen 2.5 (1.5B) |
-| **LLM Runtime** | Ollama |
+| **Large Language Model** | Google Gemini (configurable) |
+| **LLM SDK** | Google Gen AI Python SDK |
 | **API Server** | Uvicorn |
 | **API Testing** | Swagger UI |
 | **File Handling** | Python `pathlib` |
@@ -152,16 +152,22 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-**5. Install and configure Ollama**
+**5. Configure the Gemini API**
 
-Install [Ollama](https://ollama.com/) and download the model:
+Create `.env` from the example and add a Gemini API key from
+[Google AI Studio](https://aistudio.google.com/apikey):
 
 ```bash
-ollama pull qwen2.5:1.5b
+cp .env.example .env
 ```
 
-> [!NOTE]
-> Make sure Ollama is running before using the RAG question-answering pipeline.
+On Windows PowerShell, use `Copy-Item .env.example .env`. Install the Python
+dependencies with `pip install -r requirements.txt`; the backend loads `.env`
+automatically when it starts. Keep the key in the backend environment only;
+never use a `VITE_` variable for it. The default model is
+`gemini-4-hydrogen`; set `GEMINI_MODEL` in `.env` or the deployment environment
+to select another supported Gemini model. Environment variables already set by
+the deployment take precedence over values in `.env`.
 
 <br>
 
@@ -177,7 +183,7 @@ flowchart LR
     B --> C["🔢 Embeddings"]
     C --> D["🔍 Semantic<br>Retrieval"]
     Q["❓ User<br>Question"] --> D
-    D --> E["🤖 LLM Answer<br>(Ollama)"]
+    D --> E["🤖 LLM Answer<br>(Gemini API)"]
     E --> F["📚 Answer +<br>Sources"]
 ```
 
@@ -214,7 +220,9 @@ When a user submits a question:
 
 ### 5 · Answer Generation
 
-The retrieved information is passed as context to the Qwen 2.5 model through Ollama. The model generates an answer based on the retrieved document content.
+The user's question and only the retrieved text chunks are sent to the configured
+Gemini model through the Google Gen AI Python SDK. Gemini generates an answer
+grounded in those excerpts.
 
 ### 6 · Source Attribution
 
@@ -254,7 +262,8 @@ Enter a question when prompted:
 Enter your question: What is the purpose of text chunking in a RAG system?
 ```
 
-The application retrieves relevant chunks and generates an answer using Ollama.
+The script inspects retrieved chunks. Use the FastAPI application for Gemini
+answer generation.
 
 <br>
 
@@ -314,28 +323,45 @@ silently granting one account ownership of documents whose owner is unknown.
 Legacy Q&A history is also left unassigned and is not shown to newly registered
 accounts.
 
+### Gemini data handling
+
+Document upload, extraction, chunking, embedding generation, storage, and
+similarity retrieval remain on the backend. For answer generation, the backend
+sends the user's question and the top matching text excerpts (three normally,
+up to eight for detailed questions), with source labels and chunk IDs, to
+Google's Gemini API. It does **not** upload the original PDF or entire document.
+This means the retrieved excerpts and question are disclosed to Google for
+generation; configure your Google AI service and data controls accordingly.
+
 ### Deploy the frontend on Vercel
 
-The root `vercel.json` builds and serves the Vite frontend from `frontend/`.
-Import the repository into Vercel with the repository root as the **Root
-Directory**; the install, build, and output settings are read from that file.
-Add `VITE_API_URL` in the Vercel project's environment variables, using the
-base URL of your separately hosted API (for example,
-`https://your-api.example.com`, without a trailing slash), then redeploy.
+The root `vercel.json` declares frontend and backend services: it routes `/api`
+requests to the Python FastAPI app and serves the Vite frontend for other paths.
+Set `VITE_API_URL` to the backend base URL (for the same Vercel deployment,
+typically `https://your-deployment.vercel.app/api`; for a separately hosted API,
+use its origin), then redeploy the frontend.
 
-The API is not included in the Vercel deployment. It uses local SQLite and
-document files, loads a sentence-transformer model, and calls Ollama; Vercel's
-static frontend deployment does not provide those backend services or
-persistent application storage. Host the API on a service that supports a
-long-running Python app and persistent storage. Configure that service with:
+Gemini removes the Ollama runtime requirement, but does not make the current
+backend stateless or make its local storage durable. The API uses SQLite,
+per-user document and index files, and a Sentence Transformers embedding model.
+Vercel's Python Functions support streaming, but their filesystem is not durable
+between invocations and the Python bundle limit is 500 MB; the existing
+`sentence-transformers`/PyTorch and OCR dependencies can also cause large bundles
+and cold starts. Additionally, `app/auth.py` stores account data under the
+repository's `data/users/` path rather than under `KNOWLEDGEHUB_DATA_DIR`.
+Therefore, a production Vercel backend still needs durable external storage for
+the database, documents, and indexes, a persistent deployment path or storage
+refactor, and verification of the deployed function bundle size. Alternatively,
+host the API on a service with persistent storage. Configure that backend with:
 
 - `KNOWLEDGEHUB_SECRET_KEY`: a unique secret (generate with
   `python -c "import secrets; print(secrets.token_urlsafe(48))"`).
 - `FRONTEND_ORIGINS`: the exact deployed Vercel origin, including `https://`
   and any custom domain users will visit.
 - `KNOWLEDGEHUB_DATA_DIR` and `KNOWLEDGEHUB_DATABASE_PATH`: paths on persistent
-  storage.
-- `OLLAMA_URL` and `OLLAMA_MODEL`: a reachable Ollama service and model.
+  storage (note the current per-user storage path limitation above).
+- `GEMINI_API_KEY`: a secret Gemini API key, set only in the backend environment.
+- `GEMINI_MODEL`: the Gemini model name (defaults to `gemini-4-hydrogen`).
 
 Start the API with `uvicorn app.app:app --host 0.0.0.0 --port $PORT` (adapt
 `$PORT` to the host's runtime syntax). Do not use Vercel's temporary filesystem
@@ -421,7 +447,7 @@ If no relevant chunks meet the similarity threshold, the application responds:
 - [x] Semantic similarity retrieval
 - [x] Top-K relevant chunk selection
 - [x] Similarity threshold filtering
-- [x] Local LLM integration using Ollama
+- [x] Gemini API integration for answer generation
 - [x] Context-aware answer generation
 - [x] Source citations
 - [x] Out-of-scope query handling

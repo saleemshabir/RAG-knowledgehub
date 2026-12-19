@@ -1,20 +1,84 @@
 
 import json
+import logging
+import os
 from pathlib import Path
 
 import numpy as np
-import requests
+from google import genai
+from dotenv import load_dotenv
 
 
 # Project configuration
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_DATA_DIRECTORY = PROJECT_ROOT
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "qwen2.5:1.5b"
+# Load local backend settings when these helpers run outside the API process.
+load_dotenv(PROJECT_ROOT / ".env")
+
+DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
 
 TOP_K = 3
 SIMILARITY_THRESHOLD = 0.20
+logger = logging.getLogger(__name__)
+
+
+class GeminiConfigurationError(RuntimeError):
+    """Raised when required Gemini settings are missing."""
+
+
+class GeminiRequestError(RuntimeError):
+    """Raised when the Gemini API rejects or cannot process a request."""
+
+    def __init__(self, status_code=None, reason=None):
+        self.status_code = status_code
+        self.reason = reason
+        super().__init__("Gemini API request failed.")
+
+
+def _gemini_settings():
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise GeminiConfigurationError(
+            "Gemini is not configured. Set GEMINI_API_KEY on the backend."
+        )
+
+    model = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
+    if not model:
+        raise GeminiConfigurationError(
+            "Gemini is not configured. Set GEMINI_MODEL to a valid model name."
+        )
+
+    return api_key, model
+
+
+def _raise_gemini_request_error(error):
+    status_code = getattr(error, "status_code", None)
+    if status_code is None:
+        status_code = getattr(error, "code", None)
+    if status_code is None and "Timeout" in type(error).__name__:
+        status_code = 504
+    try:
+        status_code = int(status_code)
+    except (TypeError, ValueError):
+        status_code = None
+
+    provider_error = getattr(getattr(error, "data", None), "error", None)
+    provider_message = (
+        getattr(provider_error, "message", None)
+        or getattr(error, "message", None)
+        or ""
+    )
+    provider_details = getattr(provider_error, "details", None)
+    diagnostic = f"{provider_message} {provider_details or ''}".casefold()
+    reason = None
+    if "api_key_invalid" in diagnostic or (
+        "api key" in diagnostic
+        and any(term in diagnostic for term in ("invalid", "not valid"))
+    ):
+        reason = "invalid_api_key"
+
+    raise GeminiRequestError(status_code, reason) from error
 
 
 def load_index(data_directory=None):
@@ -61,6 +125,7 @@ def retrieve_chunks(
     include_scores=False,
     verbose=False,
     top_k=None,
+    per_document=False,
 ):
     """
     Retrieve the most relevant document chunks.
@@ -103,23 +168,39 @@ def retrieve_chunks(
 
     ranked_indices = np.argsort(similarities)[::-1]
 
-    results = []
-
+    ranked_results = []
     for index in ranked_indices:
         score = float(similarities[index])
 
         if score < SIMILARITY_THRESHOLD:
-            continue
+            break
 
         chunk = chunks[int(index)]
+        ranked_results.append((chunk, score))
 
-        if include_scores:
-            results.append((chunk, score))
-        else:
-            results.append(chunk)
+    if per_document:
+        # Reserve the strongest relevant chunk from every uploaded document
+        # before filling the usual top-k with additional high-scoring chunks.
+        best_by_document = {}
+        for chunk, score in ranked_results:
+            document_key = chunk.get("document_id") or chunk.get("source")
+            best_by_document.setdefault(document_key, (chunk, score))
 
-        if len(results) >= (top_k or TOP_K):
-            break
+        selected = list(best_by_document.values())
+        selected_ids = {id(chunk) for chunk, _score in selected}
+        result_limit = max(top_k or TOP_K, len(selected))
+        for chunk, score in ranked_results:
+            if id(chunk) in selected_ids:
+                continue
+            selected.append((chunk, score))
+            if len(selected) >= result_limit:
+                break
+        results = sorted(selected, key=lambda result: result[1], reverse=True)
+    else:
+        results = ranked_results[: (top_k or TOP_K)]
+
+    if not include_scores:
+        results = [chunk for chunk, _score in results]
 
     if verbose:
         for chunk, score in (
@@ -188,106 +269,133 @@ ANSWER:
 """.strip()
 
 
+def _generation_config(detailed=False):
+    return {
+        "temperature": 0.2,
+        # Gemini counts thinking tokens against max_output_tokens. A 256-token
+        # ceiling can be exhausted before it emits any answer text.
+        "max_output_tokens": 2048 if detailed else 1024,
+        "thinking_level": "low",
+    }
+
+
 def generate_answer(question, relevant_chunks, detailed=False):
     """
-    Generate a complete answer using Ollama.
+    Generate a complete answer using the Gemini API.
     """
 
     if not relevant_chunks:
         return "This information is not provided in the uploaded documents."
 
-    prompt = build_prompt(
-        question,
-        relevant_chunks,
-        detailed=detailed,
-    )
+    api_key, model = _gemini_settings()
+    prompt = build_prompt(question, relevant_chunks, detailed=detailed)
 
-    response = requests.post(
-        OLLAMA_URL,
-        json={
-            "model": OLLAMA_MODEL,
-            "prompt": prompt,
-            "stream": False,
-            "options": {
-                "temperature": 0.2,
-                "num_predict": 900 if detailed else 256,
-            },
-        },
-        timeout=(10, 180),
-    )
+    try:
+        with genai.Client(api_key=api_key) as client:
+            response = client.interactions.create(
+                model=model,
+                input=prompt,
+                store=False,
+                generation_config=_generation_config(detailed),
+            )
+    except Exception as error:
+        _raise_gemini_request_error(error)
 
-    response.raise_for_status()
-
-    result = response.json()
-
-    answer = result.get("response", "").strip()
+    answer_text = getattr(response, "output_text", None)
+    answer = answer_text.strip() if isinstance(answer_text, str) else ""
 
     if not answer:
-        raise ValueError("Ollama returned an empty answer.")
+        errors = getattr(response, "errors", None) or []
+        if errors:
+            for provider_error in errors:
+                message = getattr(provider_error, "message", "") or ""
+                code = getattr(provider_error, "code", None)
+                logger.error(
+                    "Gemini interaction returned an error (code=%s): %s",
+                    code or "unknown",
+                    message or "No error message provided.",
+                )
+                diagnostic = f"{code or ''} {message}".casefold()
+                if "api_key_invalid" in diagnostic or (
+                    "api key" in diagnostic
+                    and any(term in diagnostic for term in ("invalid", "not valid"))
+                ):
+                    raise GeminiRequestError(401, "invalid_api_key")
+                if "quota" in diagnostic or "rate limit" in diagnostic:
+                    raise GeminiRequestError(429, "quota_exceeded")
+            raise GeminiRequestError(400, "provider_rejected_request")
+
+        steps = getattr(response, "steps", None) or []
+        usage = getattr(response, "usage", None)
+        logger.error(
+            "Gemini interaction completed without text "
+            "(status=%s, step_types=%s, output_tokens=%s, thought_tokens=%s)",
+            getattr(response, "status", None) or "unknown",
+            [getattr(step, "type", "unknown") for step in steps],
+            getattr(usage, "total_output_tokens", None),
+            getattr(usage, "total_thought_tokens", None),
+        )
+        if str(getattr(response, "status", "")).casefold() == "incomplete":
+            raise GeminiRequestError(502, "incomplete_response")
+        raise ValueError("Gemini returned an empty answer.")
 
     return answer
 
 
 def open_answer_stream(question, relevant_chunks, detailed=False):
     """
-    Open a streaming Ollama response.
+    Open a streaming Gemini response.
     """
 
-    prompt = build_prompt(
-        question,
-        relevant_chunks,
-        detailed=detailed,
-    )
+    api_key, model = _gemini_settings()
+    prompt = build_prompt(question, relevant_chunks, detailed=detailed)
 
-    response = requests.post(
-        OLLAMA_URL,
-        json={
-            "model": OLLAMA_MODEL,
-            "prompt": prompt,
-            "stream": True,
-            "options": {
-                "temperature": 0.2,
-                "num_predict": 900 if detailed else 256,
-            },
-        },
-        stream=True,
-        timeout=(10, 180),
-    )
+    def field(value, name):
+        if isinstance(value, dict):
+            return value.get(name)
+        return getattr(value, name, None)
 
-    response.raise_for_status()
+    def stream_tokens():
+        try:
+            with genai.Client(api_key=api_key) as client:
+                stream = client.interactions.create(
+                    model=model,
+                    input=prompt,
+                    store=False,
+                    generation_config=_generation_config(detailed),
+                    stream=True,
+                )
+                emitted_text = False
+                for event in stream:
+                    event_type = field(event, "event_type")
+                    if getattr(event_type, "value", event_type) != "step.delta":
+                        if getattr(event_type, "value", event_type) == "error":
+                            raise GeminiRequestError(status_code=400)
+                        if getattr(event_type, "value", event_type) == "interaction.completed":
+                            interaction = field(event, "interaction")
+                            final_text = field(interaction, "output_text")
+                            if not emitted_text and isinstance(final_text, str) and final_text.strip():
+                                emitted_text = True
+                                yield final_text.strip()
+                        continue
+                    delta = field(event, "delta")
+                    delta_type = field(delta, "type")
+                    if getattr(delta_type, "value", delta_type) == "text":
+                        token = field(delta, "text")
+                        if token:
+                            emitted_text = True
+                            yield token
+        except Exception as error:
+            _raise_gemini_request_error(error)
 
-    return response
+    return stream_tokens()
 
 
 def iter_answer_tokens(response):
     """
-    Read tokens from Ollama's newline-delimited JSON stream.
+    Yield text tokens from a Gemini response stream.
     """
-
-    for line in response.iter_lines(decode_unicode=True):
-        if not line:
-            continue
-
-        if isinstance(line, bytes):
-            line = line.decode("utf-8")
-
-        try:
-            data = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise ValueError(
-                f"Could not decode Ollama response: {line}"
-            ) from error
-
-        if "error" in data:
-            raise ValueError(data["error"])
-
-        token = data.get("response", "")
-
-        if token:
-            yield token
-
-        if data.get("done", False):
-            break
+    yield from response
 
 
 if __name__ == "__main__":

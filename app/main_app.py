@@ -20,6 +20,11 @@ from contextlib import contextmanager
 
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env")
+
 
 
 import numpy as np
@@ -27,8 +32,6 @@ import numpy as np
 import pymupdf
 
 import pytesseract
-
-import requests
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 
@@ -45,8 +48,6 @@ import bcrypt
 from app.auth import CURRENT_USER_ID, create_token, decode_token, get_current_user, user_folder
 
 
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 DATA_FOLDER = PROJECT_ROOT / "data"
 
@@ -99,7 +100,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 
 from retrieve import (
-
+    GeminiConfigurationError,
+    GeminiRequestError,
     generate_answer,
 
     iter_answer_tokens,
@@ -1233,6 +1235,7 @@ def retrieve_relevant_chunks(question, detailed=False):
         verbose=False,
 
         top_k=8 if detailed else 3,
+        per_document=True,
 
     )
 
@@ -1445,23 +1448,45 @@ def raise_question_error(error):
 
         return error
 
-    if isinstance(error, requests.ConnectionError):
+    if isinstance(error, GeminiConfigurationError):
+        return HTTPException(status_code=503, detail=str(error))
 
+    if isinstance(error, GeminiRequestError):
+        if error.status_code == 429:
+            return HTTPException(
+                status_code=503,
+                detail="Gemini rate limit or quota exceeded. Try again later.",
+            )
+        if error.reason == "invalid_api_key" or error.status_code in {401, 403}:
+            return HTTPException(
+                status_code=502,
+                detail=(
+                    "Gemini rejected GEMINI_API_KEY. Set a valid Gemini API "
+                    "key from Google AI Studio in the backend environment."
+                ),
+            )
+        if error.status_code in {408, 504}:
+            return HTTPException(
+                status_code=504,
+                detail="Gemini request timed out. Please try again.",
+            )
+        if error.status_code is not None and error.status_code >= 500:
+            return HTTPException(
+                status_code=502,
+                detail="Gemini is temporarily unavailable. Please try again.",
+            )
+        if error.status_code is None:
+            return HTTPException(
+                status_code=502,
+                detail=(
+                    "Gemini could not complete the request. Check backend "
+                    "network access and Gemini configuration."
+                ),
+            )
         return HTTPException(
-
-            status_code=503,
-
-            detail="Cannot connect to Ollama. Make sure Ollama is running.",
-
+            status_code=502,
+            detail="Gemini rejected the request. Check GEMINI_MODEL and the request configuration.",
         )
-
-    if isinstance(error, requests.Timeout):
-
-        return HTTPException(status_code=504, detail="Ollama request timed out.")
-
-    if isinstance(error, requests.RequestException):
-
-        return HTTPException(status_code=502, detail=f"Ollama request failed: {error}")
 
     return HTTPException(status_code=500, detail=f"Question processing failed: {error}")
 
@@ -1603,6 +1628,18 @@ def ask_question_stream(request: AskRequest, current_user=Depends(get_current_us
 
                 yield stream_event({"type": "token", "content": token})
 
+            if not answer_parts:
+                logger.warning(
+                    "Gemini stream completed without text; retrying as a non-streaming request"
+                )
+                answer = generate_answer(
+                    question,
+                    relevant_chunks,
+                    detailed=detailed,
+                )
+                answer_parts.append(answer)
+                yield stream_event({"type": "token", "content": answer})
+
             logger.info(
 
                 "Answer generation completed in %.2f seconds",
@@ -1622,29 +1659,28 @@ def ask_question_stream(request: AskRequest, current_user=Depends(get_current_us
 
             })
 
-        except requests.RequestException as error:
-
-            logger.warning("Ollama streaming request failed: %s", error)
-
+        except (GeminiConfigurationError, GeminiRequestError) as error:
+            status_code = getattr(error, "status_code", None)
+            logger.warning(
+                "Gemini streaming request failed (status=%s)",
+                status_code or "not available",
+            )
             yield stream_event(
-
                 {"type": "error", "message": raise_question_error(error).detail}
-
             )
 
         except (ValueError, KeyError) as error:
-
-            logger.exception("Could not decode Ollama streaming response")
-
+            logger.warning(
+                "Gemini streaming response was invalid (%s)",
+                type(error).__name__,
+            )
             yield stream_event(
-
-                {"type": "error", "message": f"Invalid Ollama response: {error}"}
-
+                {"type": "error", "message": "Gemini returned an invalid response."}
             )
 
         finally:
 
-            if response is not None:
+            if response is not None and hasattr(response, "close"):
 
                 response.close()
 

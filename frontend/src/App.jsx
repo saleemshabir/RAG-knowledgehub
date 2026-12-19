@@ -613,10 +613,10 @@ function App() {
             <div className="help-grid">
               <article><span>01</span><h3>Upload documents</h3><p>Open Documents, choose or drop one or more PDF, TXT, Markdown, CSV, or JSON files, then select Upload &amp; index. Each file can be up to 25 MB.</p></article>
               <article><span>02</span><h3>Check processing</h3><p>Select a document to see its size, type, page count, extraction status, and vector-index status. Remove files from the library when you no longer need them.</p></article>
-              <article><span>03</span><h3>Ask questions</h3><p>Open Assistant and ask a question. Answers search all documents in this workspace and show the source files used. Ollama must be running for answer generation.</p></article>
+              <article><span>03</span><h3>Ask questions</h3><p>Open Assistant and ask a question. Answers search all documents in this workspace and show the source files used. Gemini must be configured on the backend for answer generation.</p></article>
               <article><span>04</span><h3>Switch sections</h3><p>Use the sidebar on desktop or the bottom navigation on a phone to move between Dashboard, Documents, Assistant, and Help.</p></article>
             </div>
-            <div className="help-note"><strong>Private workspace:</strong> your documents, search index, and chat history are available to your account.</div>
+            <div className="help-note"><strong>AI data handling:</strong> documents are stored and searched on the backend. Answer generation sends your question and retrieved excerpts to Google's Gemini API; original files are not uploaded to Gemini.</div>
           </section>
 
           {error && <div className="error-message" role="alert">⚠ {error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
